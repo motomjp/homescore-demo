@@ -1,0 +1,545 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HomeScore v0.4 — Tatami & Metrics (single-file)</title>
+
+  <!-- React + Babel -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    /* ========== Theme (3D版HUDトーン統合) ========== */
+    :root{
+      --hs-bg:#f7f8fa;
+      --hs-surface:#ffffff;
+      --hs-text:#1b2030;
+      --hs-subtle:#667085;
+      --hs-accent:#2b6cff;
+      --hs-border:#e5e7eb;
+      --hs-panel:rgba(255,255,255,0.85);
+
+      --bg:#f7fafc; --card:#fff; --ink:#0f172a; --muted:#475569; --line:#e2e8f0;
+      --good:#16a34a; --mid:#854d0e; --bad:#991b1b;
+
+      --tatami-fill: rgba(253,230,138,.28); /* 畳は薄い色で統一 */
+    }
+    @media (prefers-color-scheme: dark){
+      :root{
+        --hs-bg:#0f1116;
+        --hs-surface:#161a22;
+        --hs-text:#e6ebf2;
+        --hs-subtle:#a8b3c7;
+        --hs-accent:#4da3ff;
+        --hs-border:#242a36;
+        --hs-panel:rgba(22,26,34,0.9);
+
+        --bg:#0f1116; --card:#161a22; --ink:#e6ebf2; --muted:#a8b3c7; --line:#242a36;
+      }
+    }
+
+    html,body{margin:0;background:var(--hs-bg);color:var(--ink);font-family:ui-sans-serif,system-ui,Segoe UI,Roboto,Helvetica,Arial}
+
+    /* HUD風ヘッダ/フッタ */
+    .hdr,.ftr{
+      background:var(--hs-panel); color:var(--hs-text); border:1px solid var(--hs-border);
+      -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px);
+    }
+    .hdr{position:sticky;top:0;z-index:10;height:56px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid var(--hs-border);}
+    .ftr{position:sticky;bottom:0;z-index:10;height:38px;display:flex;align-items:center;justify-content:space-between;padding:0 10px;border-top:1px solid var(--hs-border);font-size:12px;color:var(--hs-subtle);}
+
+    /* App layout */
+    .wrap{max-width:1120px;margin:22px auto;padding:12px}
+    .grid{display:grid;grid-template-columns:2fr 1fr;gap:16px}
+    .card{background:var(--card);border-radius:16px;box-shadow:0 1px 4px rgba(0,0,0,.08);padding:12px}
+    .title{font-weight:700;font-size:18px}
+    .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+    .row-sb{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+    .btn{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 10px;cursor:pointer}
+    .pill{padding:2px 6px;border-radius:999px;background:#e2e8f0;color:#334155;font-size:12px}
+    .muted{color:#64748b}
+    .small{font-size:12px;color:#64748b}
+    .num{width:88px}
+    .badge{border-radius:999px;padding:2px 6px;font-size:12px}
+    .b-good{background:#dcfce7;color:#166534}.b-mid{background:#fef08a;color:#854d0e}.b-bad{background:#fee2e2;color:#991b1b}
+    svg{border-radius:16px;box-shadow:0 1px 4px rgba(0,0,0,.08);background:#ffffff}
+
+    /* Switch */
+    .switch{position:relative;display:inline-block;width:42px;height:24px}
+    .switch input{display:none}
+    .slider{position:absolute;cursor:pointer;inset:0;background:#e5e7eb;border-radius:999px;transition:.2s}
+    .slider:before{content:"";position:absolute;height:18px;width:18px;left:3px;top:3px;background:white;border-radius:50%;transition:.2s;box-shadow:0 1px 2px rgba(0,0,0,.15)}
+    input:checked + .slider{background:#93c5fd}
+    input:checked + .slider:before{transform:translateX(18px)}
+  </style>
+</head>
+<body>
+
+  <!-- Header (HUD) -->
+  <div class="hdr">
+    <div style="display:flex;align-items:center;gap:10px;font-weight:600;">
+      <div style="width:22px;height:22px;border-radius:6px;background: radial-gradient(55% 55% at 40% 35%, #8be9fd, #4da3ff);"></div>
+      <div>HomeScore v0.4</div>
+      <div style="font-size:12px;color:var(--hs-subtle);margin-left:6px;">Tatami + Metrics</div>
+    </div>
+    <div><button class="btn" onclick="alert('HomeScore v0.4 — tatami presets demo');">About</button></div>
+  </div>
+
+  <div class="wrap">
+    <div id="root"></div>
+  </div>
+
+  <!-- Footer (HUD) -->
+  <div class="ftr">
+    <div>© 2025 HomeScore Preview</div>
+    <div>Theme follows your OS</div>
+  </div>
+
+<script type="text/babel" data-presets="env,react">
+const {useState,useMemo,useRef,useEffect} = React;
+
+/* ===== Utils ===== */
+const PX_PER_M = 140;
+const P = (m)=> m * PX_PER_M;
+const clamp=(v,lo,hi)=> Math.max(lo, Math.min(hi, v));
+const rectsOverlap=(a,b)=> !(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.d<=b.y||b.y+b.d<=a.y);
+const rotatedDims = it => it.rot===0? {w:it.w,d:it.d}:{w:it.d,d:it.w};
+const fmt1 = v => (Math.round(v*10)/10).toFixed(1);
+
+/* === 指標バッジ === */
+function badge3(v, kind){
+  if (kind === 'range') {
+    if (v >= 0.35 && v <= 0.60) return ['良','b-good'];
+    if (v < 0.25 || v > 0.75)   return ['要見直し','b-bad'];
+    return ['普','b-mid'];
+  }
+  if (kind === 'ach') {
+    if (v >= 5) return ['良','b-good'];
+    if (v >= 2) return ['普','b-mid'];
+    return ['低','b-bad'];
+  }
+  return ['', 'b-mid'];
+}
+
+/* ===== Scene ===== */
+const initialScene={
+  room:{w:3.0,d:4.0,h:2.4},
+  vent_m3h:60,
+  openings:{door:{side:'top',offset:0.5}, window:{side:'bottom',offset:0.5}},
+  items:[
+    {id:'bed1',  name:'Bed',         w:1.2,d:2.0,x:0.20,y:0.50,rot:0,category:'bed'},
+    {id:'table1',name:'Table',       w:1.4,d:0.8,x:1.40,y:2.20,rot:90,category:'table'},
+    {id:'ward1', name:'Wardrobe',    w:1.2,d:0.6,x:2.50,y:0.30,rot:0,category:'storage'},
+    {id:'pur1',  name:'Air Purifier',w:0.35,d:0.35,x:0.20,y:3.50,rot:0,category:'purifier',cadr_m3h:300},
+  ]
+};
+
+/* ===== Tatami spec & patterns ===== */
+const TATAMI_STD = {
+  edoma:  {label:'江戸間',  s:0.88,  l:1.76},
+  chukyo: {label:'中京間',  s:0.91,  l:1.82},
+  danchi: {label:'団地間',  s:0.85,  l:1.70},
+  kyoma:  {label:'京間',    s:0.955, l:1.91},
+};
+const TATAMI_PATTERNS = [
+  {id:'4.5', label:'4.5畳',     cols:3, rows:3},
+  {id:'6y',  label:'6畳ヨコ',   cols:4, rows:3},
+  {id:'6t',  label:'6畳タテ',   cols:3, rows:4},
+  {id:'8y',  label:'8畳ヨコ',   cols:4, rows:4},
+  {id:'8t',  label:'8畳タテ',   cols:4, rows:4},
+];
+
+/* ===== Build tatami rects ===== */
+function buildTatamiRects(std, pat, options={}){
+  const {flipY=false} = options;
+  const {s,l} = TATAMI_STD[std];
+  const pattern = TATAMI_PATTERNS.find(p=>p.id===pat);
+  const mats=[];
+  const pushFull=(cx,cy,rot)=>{
+    const x=cx*s, y=cy*s;
+    mats.push({x,y, w:(rot===90? l:s), d:(rot===90? s:l), rot});
+  };
+  const pushHalf=(cx,cy)=>{ const x=cx*s, y=cy*s; mats.push({x,y,w:s,d:s,rot:0}); };
+
+  if(pat==='4.5'){ // 3s × 3s
+    pushFull(0,0,0);
+    pushFull(1,0,90);
+    pushHalf(1,1);
+    pushFull(2,1,0);
+    pushFull(0,2,90);
+  }
+  else if(pat==='6y'){ // 4s × 3s
+    pushFull(0,0,90); pushFull(2,0,90);
+    pushFull(0,1,0);
+    pushFull(1,1,90); pushFull(1,2,90);
+    pushFull(3,1,0);
+  }
+  else if(pat==='6t'){ // 6y を CCW90°
+    const tmp=[];
+    tmp.push({x:0,y:0,w:2,h:1,rot:90});
+    tmp.push({x:2,y:0,w:2,h:1,rot:90});
+    tmp.push({x:0,y:1,w:1,h:2,rot:0});
+    tmp.push({x:1,y:1,w:2,h:1,rot:90});
+    tmp.push({x:1,y:2,w:2,h:1,rot:90});
+    tmp.push({x:3,y:1,w:1,h:2,rot:0});
+    const W=4;
+    tmp.forEach(r=>{
+      const x2 = r.y;
+      const y2 = W - (r.x + r.w);
+      const rot2 = (r.rot===0)? 90:0;
+      mats.push({x:x2*s, y:y2*s, w:r.h*s, d:r.w*s, rot:rot2});
+    });
+  }
+  else if(pat==='8y'){ // 4s × 4s
+    pushFull(0,0,90); pushFull(2,0,90);
+    pushFull(0,1,0);
+    pushFull(1,1,90); pushFull(1,2,90);
+    pushFull(3,1,0);
+    pushFull(0,3,90); pushFull(2,3,90);
+  }
+  else if(pat==='8t'){ // 8y を CCW90°
+    const tmp=[];
+    tmp.push({x:0,y:0,w:2,h:1,rot:90});
+    tmp.push({x:2,y:0,w:2,h:1,rot:90});
+    tmp.push({x:0,y:1,w:1,h:2,rot:0});
+    tmp.push({x:1,y:1,w:2,h:1,rot:90});
+    tmp.push({x:1,y:2,w:2,h:1,rot:90});
+    tmp.push({x:3,y:1,w:1,h:2,rot:0});
+    tmp.push({x:0,y:3,w:2,h:1,rot:90});
+    tmp.push({x:2,y:3,w:2,h:1,rot:90});
+    const W=4;
+    tmp.forEach(r=>{
+      const x2 = r.y;
+      const y2 = W - (r.x + r.w);
+      const rot2 = (r.rot===0)? 90:0;
+      mats.push({x:x2*s, y:y2*s, w:r.h*s, d:r.w*s, rot:rot2});
+    });
+  }
+
+  if(flipY && pattern){
+    const H = pattern.rows * s;
+    return mats.map(r=> ({...r, y: H - (r.y + r.d)}));
+  }
+  return mats;
+}
+
+/* ===== Door/Window helper ===== */
+function posFromSide(open, room){
+  const t=clamp(open.offset,0,1);
+  switch(open.side){
+    case 'top': return {x:room.w*t, y:0};
+    case 'bottom': return {x:room.w*t, y:room.d};
+    case 'left': return {x:0, y:room.d*t};
+    case 'right': return {x:room.w, y:room.d*t};
+  }
+  return {x:room.w/2, y:0};
+}
+
+/* ===== 家具の自動配置（6畳ヨコ用：四隅＋上右壁） ===== */
+function autoPlaceItemsFor6Y(items, room){
+  const m = 0.10; // クリアランス
+  // ユーティリティ：枠内へクランプ
+  const clampRect=(x,y,w,d)=>({ x: clamp(x,0,Math.max(0,room.w-w)), y: clamp(y,0,Math.max(0,room.d-d)) });
+
+  const next = [...items];
+
+  // Bed（左下）：長辺を縦（rot=0のまま）で下側に
+  {
+    const i = next.findIndex(v=>v.category==='bed');
+    if(i>=0){
+      const it = next[i]; const d = rotatedDims(it); // rot=0: w,d
+      const pos = clampRect(m, room.d - d.d - m, d.w, d.d);
+      next[i] = {...it, ...pos, rot:0};
+    }
+  }
+
+  // Table（右下）：やや広めスペース
+  {
+    const i = next.findIndex(v=>v.category==='table');
+    if(i>=0){
+      const it = next[i]; const d = rotatedDims(it); // rot=90 でもOK
+      const pos = clampRect(room.w - d.w - m, room.d - d.d - m, d.w, d.d);
+      next[i] = {...it, ...pos};
+    }
+  }
+
+  // Wardrobe（右上の壁沿い）
+  {
+    const i = next.findIndex(v=>v.category==='storage');
+    if(i>=0){
+      const it = next[i]; const d = rotatedDims(it);
+      const pos = clampRect(room.w - d.w - m, m, d.w, d.d);
+      next[i] = {...it, ...pos};
+    }
+  }
+
+  // Air Purifier（左上の隅）
+  {
+    const i = next.findIndex(v=>v.category==='purifier');
+    if(i>=0){
+      const it = next[i]; const d = rotatedDims(it);
+      const pos = clampRect(m, m, d.w, d.d);
+      next[i] = {...it, ...pos};
+    }
+  }
+
+  // 簡易：重なりがあれば少しずらす（2回だけ試行）
+  const rectOf=(it)=>{ const d=rotatedDims(it); return {x:it.x,y:it.y,w:d.w,d:d.d}; };
+  for(let t=0;t<2;t++){
+    for(let a=0;a<next.length;a++){
+      for(let b=a+1;b<next.length;b++){
+        const ra=rectOf(next[a]), rb=rectOf(next[b]);
+        if(rectsOverlap(ra,rb)){
+          // bを少し下げる or 左へ
+          const nb = {...next[b]};
+          nb.y = clamp(nb.y + 0.2, 0, room.d - rb.d);
+          if(rectsOverlap(ra,rectOf(nb))){
+            nb.x = clamp(nb.x - 0.2, 0, room.w - rb.w);
+          }
+          next[b]=nb;
+        }
+      }
+    }
+  }
+
+  return next;
+}
+
+/* ===== App ===== */
+function App(){
+  const [scene,setScene] = useState(initialScene);
+  const [dragId,setDragId] = useState(null);
+  const [snapOn,setSnapOn] = useState(true);
+  const [offset,setOffset] = useState({dx:0,dy:0});
+  const svgRef = useRef(null);
+
+  // 畳
+  const [tatamiOn,setTatamiOn] = useState(true);
+  const [std,setStd]   = useState('edoma');
+  const [pat,setPat]   = useState('6y');      // 既定: 6畳ヨコ
+  const [flipY,setFlipY] = useState(false);   // 上下反転
+  const [tatamiRects,setTatamiRects] = useState(()=>buildTatamiRects('edoma','6y',{flipY:false}));
+
+  // 指標
+  const area = useMemo(()=> +(scene.room.w*scene.room.d).toFixed(2), [scene.room]);
+  const floorUsage = useMemo(()=>{
+    const used = scene.items.reduce((s,it)=>{ const d=rotatedDims(it); return s + d.w*d.d; },0);
+    return used/Math.max(area,1e-6);
+  }, [scene.items, area]);
+  const ACH = useMemo(()=>{
+    const vol = scene.room.w*scene.room.d*scene.room.h;
+    const cadr = scene.items.find(i=>i.category==='purifier')?.cadr_m3h || 0;
+    return { vent: scene.vent_m3h/Math.max(vol,1e-6),
+             pm:   (scene.vent_m3h + cadr)/Math.max(vol,1e-6) };
+  }, [scene]);
+
+  // Drag
+  function onItemDown(e,it){
+    const svg = svgRef.current; const pt=svg.createSVGPoint();
+    pt.x=e.clientX; pt.y=e.clientY;
+    const {x,y} = pt.matrixTransform(svg.getScreenCTM().inverse());
+    setDragId(it.id); setOffset({dx:x-P(it.x), dy:y-P(it.y)});
+    if(e.target.setPointerCapture){ try{e.target.setPointerCapture(e.pointerId)}catch(_){ } }
+  }
+  function onMove(e){
+    if(!dragId) return;
+    const it = scene.items.find(i=>i.id===dragId); if(!it) return;
+    const svg = svgRef.current; const pt=svg.createSVGPoint(); pt.x=e.clientX; pt.y=e.clientY;
+    const {x,y} = pt.matrixTransform(svg.getScreenCTM().inverse());
+    let nx=(x-offset.dx)/PX_PER_M, ny=(y-offset.dy)/PX_PER_M;
+    if(snapOn){ const step=0.1; nx=Math.round(nx/step)*step; ny=Math.round(ny/step)*step; }
+    const dim=rotatedDims(it);
+    nx=clamp(nx,0, Math.max(0,scene.room.w-dim.w));
+    ny=clamp(ny,0, Math.max(0,scene.room.d-dim.d));
+    const cand={x:nx,y:ny,w:dim.w,d:dim.d};
+    for(const o of scene.items){ if(o.id===it.id) continue; const d=rotatedDims(o); if(rectsOverlap(cand,{x:o.x,y:o.y,w:d.w,d:d.d})) return; }
+    setScene(s=>({...s, items:s.items.map(j=> j.id===it.id? {...it,x:nx,y:ny}: j)}));
+  }
+  function onUp(){ setDragId(null); }
+  function rotate(it){
+    const next = it.rot===0? 90:0;
+    const dim = next===0? {w:it.w,d:it.d}:{w:it.d,d:it.w};
+    let nx=it.x, ny=it.y; nx=Math.min(nx, scene.room.w-dim.w); ny=Math.min(ny, scene.room.d-dim.d);
+    const cand={x:nx,y:ny,w:dim.w,d:dim.d};
+    for(const o of scene.items){ if(o.id===it.id) continue; const d=rotatedDims(o); if(rectsOverlap(cand,{x:o.x,y:o.y,w:d.w,d:d.d})) return; }
+    setScene(s=>({...s, items:s.items.map(j=> j.id===it.id? {...it,rot:next,x:nx,y:ny}: j)}));
+  }
+
+  // 畳適用（6畳ヨコなら初期収まり配置も実施）
+  function applyTatami(autoPlace=true){
+    const {s} = TATAMI_STD[std];
+    const pattern = TATAMI_PATTERNS.find(p=>p.id===pat);
+    if(!pattern) return;
+    const nextW = +(pattern.cols * s).toFixed(2);
+    const nextD = +(pattern.rows * s).toFixed(2);
+
+    setScene(scn=>{
+      const base = {...scn, room:{...scn.room, w:nextW, d:nextD}};
+      let items = base.items;
+      if (autoPlace && pat==='6y'){  // ★ 6畳ヨコの時だけ初回や適用時に収まり配置
+        items = autoPlaceItemsFor6Y(base.items, {w:nextW,d:nextD});
+      }
+      return {...base, items};
+    });
+    setTatamiRects(buildTatamiRects(std, pat, {flipY}));
+  }
+  function toggleFlipY(v){
+    setFlipY(v);
+    setTatamiRects(buildTatamiRects(std, pat, {flipY:v}));
+  }
+
+  // 初回マウント時に 6畳ヨコを適用し、家具も収まり配置
+  useEffect(()=>{ applyTatami(true); /* eslint-disable-next-line */ },[]);
+
+  const door = posFromSide(scene.openings.door, scene.room);
+  const win  = posFromSide(scene.openings.window, scene.room);
+
+  return (
+    <div className="grid">
+      {/* ===== Canvas ===== */}
+      <div className="card">
+        <div className="row-sb" style={{marginBottom:8}}>
+          <div className="row">
+            <button className="btn" onClick={()=>{
+              const svg=svgRef.current;
+              const xml = new XMLSerializer().serializeToString(svg);
+              const blob = new Blob([xml], {type:'image/svg+xml'});
+              const url = URL.createObjectURL(blob);
+              const a=document.createElement('a'); a.href=url; a.download='homescore_tatami.svg'; a.click();
+              URL.revokeObjectURL(url);
+            }}>SVG保存</button>
+            <span className="pill">部屋 {fmt1(scene.room.w)}×{fmt1(scene.room.d)}×{fmt1(scene.room.h)} m</span>
+            <span className="pill">Vent {scene.vent_m3h} m³/h</span>
+          </div>
+          <div className="row">
+            <label className="small">グリッドスナップ</label>
+            <label className="switch"><input type="checkbox" checked={snapOn} onChange={e=>setSnapOn(e.target.checked)}/><span className="slider"></span></label>
+            <label className="small" style={{marginLeft:8}}>畳オーバーレイ</label>
+            <label className="switch"><input type="checkbox" checked={tatamiOn} onChange={e=>setTatamiOn(e.target.checked)}/><span className="slider"></span></label>
+          </div>
+        </div>
+
+        <svg ref={svgRef} width={P(scene.room.w)} height={P(scene.room.d)}
+             onPointerMove={onMove} onPointerUp={onUp} style={{touchAction:'none'}}>
+          <defs>
+            <pattern id="grid" width={P(0.1)} height={P(0.1)} patternUnits="userSpaceOnUse">
+              <path d={`M ${P(0.1)} 0 L 0 0 0 ${P(0.1)}`} fill="none" stroke="#e5e7eb" strokeWidth="1"/>
+            </pattern>
+          </defs>
+          <rect x={0} y={0} width={P(scene.room.w)} height={P(scene.room.d)} fill="url(#grid)" stroke="#9ca3af"/>
+
+          {tatamiOn && tatamiRects.map((r,i)=>(
+            <rect key={'t'+i} x={P(r.x)} y={P(r.y)} width={P(r.w)} height={P(r.d)}
+                  fill="var(--tatami-fill)" stroke="#eab308"/>
+          ))}
+
+          {/* Door/Window */}
+          <circle cx={P(door.x)} cy={P(door.y)} r={6} fill="#2563eb" />
+          <text x={P(door.x)+8} y={P(door.y)+12} fontSize={12} fill="#2563eb">Door</text>
+          <circle cx={P(win.x)} cy={P(win.y)} r={6} fill="#16a34a" />
+          <text x={P(win.x)+8} y={P(win.y)-6} fontSize={12} fill="#16a34a">Window</text>
+
+          {/* Items */}
+          {scene.items.map(it=>{
+            const d = rotatedDims(it); const x=P(it.x), y=P(it.y), w=P(d.w), h=P(d.d);
+            return (
+              <g key={it.id} onPointerDown={(e)=>onItemDown(e,it)} style={{cursor:'grab'}}>
+                <rect x={x} y={y} width={w} height={h} rx={8}
+                      fill={it.category==='purifier' ? '#e0f2fe' : '#f1f5f9'}
+                      stroke="#334155" strokeWidth={2}/>
+                <text x={x+8} y={y+16} fontSize={12} fill="#334155">{it.name}</text>
+                <text x={x+8} y={y+32} fontSize={11} fill="#64748b">{d.w.toFixed(2)}×{d.d.toFixed(2)} m</text>
+                <rect x={x+w-28} y={y+8} width={20} height={20} rx={6} fill="#fff" stroke="#cbd5e1"
+                      onPointerDown={(e)=>{e.stopPropagation(); rotate(it);}} />
+                <text x={x+w-18} y={y+22} fontSize={12} fill="#334155" style={{userSelect:'none',pointerEvents:'none'}}>↻</text>
+              </g>
+            );
+          })}
+        </svg>
+        <div className="small" style={{marginTop:6}}>※ 家具はドラッグで移動、↻で回転。スナップOFFで自由移動。</div>
+      </div>
+
+      {/* ===== Settings ===== */}
+      <div className="card">
+        <div className="title">畳プリセット</div>
+        <div className="row" style={{marginTop:6}}>
+          <label className="small">規格</label>
+          <select value={std} onChange={e=>setStd(e.target.value)}>
+            <option value="edoma">江戸間 (0.88×1.76)</option>
+            <option value="chukyo">中京間 (0.91×1.82)</option>
+            <option value="danchi">団地間 (0.85×1.70)</option>
+            <option value="kyoma">京間 (0.955×1.91)</option>
+          </select>
+          <label className="small" style={{marginLeft:8}}>畳数/敷き方</label>
+          <select value={pat} onChange={e=>setPat(e.target.value)}>
+            <option value="4.5">4.5畳</option>
+            <option value="6y">6畳ヨコ</option>
+            <option value="6t">6畳タテ</option>
+            <option value="8y">8畳ヨコ</option>
+            <option value="8t">8畳タテ</option>
+          </select>
+
+          <label className="small" style={{marginLeft:8}}>上下反転</label>
+          <label className="switch">
+            <input type="checkbox" checked={flipY} onChange={e=>toggleFlipY(e.target.checked)}/>
+            <span className="slider"></span>
+          </label>
+
+          <button className="btn" onClick={()=>applyTatami(false)}>畳レイアウトを適用</button>
+          <button className="btn" onClick={()=>setScene(s=>({...s, items:autoPlaceItemsFor6Y(s.items, s.room)}))}>家具を整列</button>
+        </div>
+
+        <details style={{marginTop:6}}>
+          <summary className="small">畳規格ガイドライン</summary>
+          <div className="small" style={{marginTop:6, lineHeight:1.6}}>
+            短辺×長辺（m）<br/>
+            ・江戸間: 0.88×1.76　・中京間: 0.91×1.82　・団地間: 0.85×1.70　・京間: 0.955×1.91<br/>
+            4.5畳=3s×3s、6畳ヨコ=4s×3s、6畳タテ=3s×4s、8畳=4s×4s（s=短辺）。<br/>
+            ※ 本テンプレートは一般的な割付の代表例です。
+          </div>
+        </details>
+
+        <hr style={{border:'0',borderTop:'1px solid var(--hs-border)',margin:'12px 0'}}/>
+
+        <div className="title">設定（部屋 / 換気）</div>
+        <div className="row" style={{marginTop:6}}>
+          <label className="small">W(m)<br/><input className="num" type="number" step="0.1" value={scene.room.w}
+                 onChange={e=>setScene(s=>({...s, room:{...s.room, w: Math.max(2, Number(e.target.value)||s.room.w)}}))}/></label>
+          <label className="small">D(m)<br/><input className="num" type="number" step="0.1" value={scene.room.d}
+                 onChange={e=>setScene(s=>({...s, room:{...s.room, d: Math.max(2, Number(e.target.value)||s.room.d)}}))}/></label>
+          <label className="small">H(m)<br/><input className="num" type="number" step="0.1" value={scene.room.h}
+                 onChange={e=>setScene(s=>({...s, room:{...s.room, h: Math.max(2.2, Number(e.target.value)||s.room.h)}}))}/></label>
+        </div>
+        <div className="row" style={{marginTop:6}}>
+          <label className="small">換気 Vent (m³/h)<br/><input className="num" type="number" step="10" value={scene.vent_m3h}
+                 onChange={e=>setScene(s=>({...s, vent_m3h: Math.max(0, Number(e.target.value)||0)}))}/></label>
+          <label className="small">清浄機 CADR (m³/h)<br/><input className="num" type="number" step="10"
+                 value={scene.items.find(i=>i.category==='purifier')?.cadr_m3h||0}
+                 onChange={e=>setScene(s=>({...s, items:s.items.map(it=> it.category==='purifier'? {...it, cadr_m3h: Math.max(0, Number(e.target.value)||0)}: it)}))}/></label>
+        </div>
+
+        <hr style={{border:'0',borderTop:'1px solid var(--hs-border)',margin:'12px 0'}}/>
+
+        <div className="title">レイアウト指標</div>
+        <div className="row" style={{marginTop:6,justifyContent:'space-between'}}>
+          <span>床面積利用率</span>
+          {(()=>{const v=floorUsage; const [lab,cls]=badge3(v,'range'); return <span>{(v*100).toFixed(0)}% <span className={`badge ${cls}`}>{lab}</span></span>})()}
+        </div>
+        <div className="row" style={{marginTop:6,justifyContent:'space-between'}}>
+          <span>ACH（清浄機+換気）</span>
+          {(()=>{const v=ACH.pm; const [lab,cls]=badge3(v,'ach'); return <span>{v.toFixed(2)}/h <span className={`badge ${cls}`}>{lab}</span></span>})()}
+        </div>
+        <div className="small" style={{marginTop:6}}>
+          参考：CO₂向けはVentのみで低下（目安 2/h 以上）。PM2.5は Vent+CADR の合計で改善（高いほど良）。
+        </div>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
